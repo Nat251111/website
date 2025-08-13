@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>🌸 Shared To‑Do List</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='24' font-size='24'%3E%F0%9F%8C%B8%3C/text%3E%3C/svg%3E">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body class="min-h-screen bg-gradient-to-b from-indigo-50 to-pink-50 dark:from-zinc-950 dark:to-zinc-900 text-zinc-900 dark:text-zinc-100">
+  <div class="max-w-3xl mx-auto p-6 space-y-6">
+    <header class="flex items-center justify-between">
+      <h1 class="text-2xl md:text-3xl font-bold">🌸 Shared To‑Do List</h1>
+      <div class="text-sm opacity-80">Realtime • Everyone can view & edit</div>
+    </header>
+
+    <!-- Room / Board selector -->
+    <section class="card">
+      <div class="flex flex-col md:flex-row md:items-end gap-3">
+        <div class="grow">
+          <label class="block text-sm mb-1">Board name (room)</label>
+          <input id="roomInput" class="input" placeholder="e.g. public, classA, family" />
+        </div>
+        <button id="joinBtn" class="btn-primary h-10">Join / Create</button>
+        <button id="shareBtn" class="btn-ghost h-10">Copy Share Link</button>
+      </div>
+      <p class="mt-3 text-sm opacity-80">Tip: Use different <span class="pill">board names</span> soหลายคนใช้แยกกันได้ เช่น <em>public</em>, <em>friends</em>, <em>work</em>. ลิงก์แชร์นี้เปิดได้ทุกที่</p>
+    </section>
+
+    <!-- Add task -->
+    <section class="card">
+      <form id="taskForm" class="flex gap-3">
+        <input id="taskInput" class="input" placeholder="Write a gentle task… (เช่น ทำการบ้าน, ล้างแก้วน้ำ)" />
+        <button class="btn-primary">Add</button>
+      </form>
+      <div class="flex items-center gap-2 mt-3 text-sm">
+        <span class="pill" id="roomDisplay">room: -</span>
+        <span class="opacity-80">|</span>
+        <span class="opacity-80" id="countInfo">0 items</span>
+      </div>
+    </section>
+
+    <!-- List -->
+    <section class="card">
+      <ul id="list" class="divide-y divide-zinc-200 dark:divide-zinc-800"></ul>
+    </section>
+
+    <footer class="text-xs opacity-70 text-center">
+      Built with Firebase Firestore • Single HTML file • 💗 be kind to yourself
+    </footer>
+  </div>
+  <script src="script.js"></script>
+  <!-- 1) Firebase (fill the config below) -->
+  <script type="module">
+    // 👉 STEP 1: Fill these values from your Firebase project settings
+    const firebaseConfig = {
+      apiKey: "PASTE_YOUR_API_KEY",
+      authDomain: "YOUR_PROJECT.firebaseapp.com",
+      projectId: "YOUR_PROJECT_ID",
+      storageBucket: "YOUR_PROJECT.appspot.com",
+      messagingSenderId: "YOUR_SENDER_ID",
+      appId: "YOUR_APP_ID"
+    };
+
+    // ---- You usually change only the config above ----
+
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, serverTimestamp, doc, updateDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+    // Fallback to localStorage if Firebase not configured
+    const isConfigured = firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith("PASTE_");
+
+    let app, db;
+    if (isConfigured) {
+      app = initializeApp(firebaseConfig);
+      db = getFirestore(app);
+    } else {
+      console.warn("Firebase not configured. Using localStorage fallback.");
+    }
+
+    // Helpers
+    const $ = s => document.querySelector(s);
+    const listEl = $("#list");
+    const roomInput = $("#roomInput");
+    const roomDisplay = $("#roomDisplay");
+    const countInfo = $("#countInfo");
+
+    // Board (room) handling via URL hash, default "public"
+    function currentRoom(){
+      const h = decodeURIComponent(location.hash.slice(1)).trim();
+      return h || "public";
+    }
+    function setRoom(r){
+      location.hash = encodeURIComponent((r||"public").trim());
+    }
+
+    // UI events
+    $("#joinBtn").addEventListener("click", ()=>{
+      setRoom(roomInput.value || "public");
+    });
+    $("#shareBtn").addEventListener("click", async ()=>{
+      const url = location.href.split('#')[0] + '#' + encodeURIComponent(currentRoom());
+      await navigator.clipboard.writeText(url);
+      alert("Share link copied!\n"+url);
+    });
+
+    $("#taskForm").addEventListener("submit", async (e)=>{
+      e.preventDefault();
+      const text = $("#taskInput").value.trim();
+      if(!text) return;
+      $("#taskInput").value = "";
+
+      const item = { text, done:false, createdAt: Date.now() };
+
+      if (db) {
+        try {
+          await addDoc(collection(db, 'boards', currentRoom(), 'tasks'), { ...item, ts: serverTimestamp() });
+        } catch (err){
+          console.error(err);
+          addLocal(item);
+        }
+      } else {
+        addLocal(item);
+      }
+    });
+
+    // Render one task
+    function renderItem(id, data){
+      const li = document.createElement('li');
+      li.className = "py-3 flex items-center gap-3";
+
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.className = "h-5 w-5 rounded";
+      checkbox.checked = !!data.done;
+
+      const span = document.createElement('span');
+      span.textContent = data.text;
+      span.className = "grow" + (data.done? " strike":"");
+
+      const del = document.createElement('button');
+      del.className = "btn-ghost text-xs";
+      del.textContent = "Delete";
+
+      li.append(checkbox, span, del);
+
+      // Events
+      checkbox.addEventListener('change', async ()=>{
+        if (db && id) {
+          await updateDoc(doc(db, 'boards', currentRoom(), 'tasks', id), { done: checkbox.checked });
+        } else {
+          toggleLocal(id);
+        }
+      });
+      del.addEventListener('click', async ()=>{
+        if (db && id) {
+          await deleteDoc(doc(db, 'boards', currentRoom(), 'tasks', id));
+        } else {
+          removeLocal(id);
+        }
+      });
+
+      return li;
+    }
+
+    // LocalStorage fallback utils
+    function localKey(){ return 'todo:'+currentRoom(); }
+    function getLocal(){
+      try { return JSON.parse(localStorage.getItem(localKey())||'[]'); } catch{ return []; }
+    }
+    function setLocal(arr){ localStorage.setItem(localKey(), JSON.stringify(arr)); refreshLocal(); }
+    function addLocal(item){ const arr=getLocal(); arr.push({ id: crypto.randomUUID(), ...item }); setLocal(arr); }
+    function toggleLocal(id){ const arr=getLocal().map(x=> x.id===id? {...x, done:!x.done}:x); setLocal(arr); }
+    function removeLocal(id){ const arr=getLocal().filter(x=> x.id!==id); setLocal(arr); }
+
+    function refreshLocal(){
+      listEl.innerHTML = '';
+      const arr = getLocal().sort((a,b)=> (a.done-b.done) || a.createdAt-b.createdAt);
+      arr.forEach(x=> listEl.appendChild(renderItem(x.id, x)));
+      countInfo.textContent = `${arr.length} items`;
+    }
+
+    // Live Firestore subscription per room
+    let unsub = null;
+    async function subscribe(){
+      roomDisplay.textContent = `room: ${currentRoom()}`;
+      roomInput.value = currentRoom();
+
+      if (!db){ refreshLocal(); return; }
+
+      if (unsub) unsub();
+      const q = query(collection(db, 'boards', currentRoom(), 'tasks'), orderBy('ts','asc'));
+      unsub = onSnapshot(q, snap=>{
+        listEl.innerHTML = '';
+        let count = 0;
+        snap.forEach(docu=>{
+          const data = docu.data();
+          count++;
+          listEl.appendChild(renderItem(docu.id, { text:data.text, done:data.done, createdAt:data.createdAt||0 }));
+        });
+        countInfo.textContent = `${count} items`;
+      });
+    }
+
+    // React to hash change
+    window.addEventListener('hashchange', subscribe);
+
+    // Initial
+    if (!location.hash) setRoom('public');
+    subscribe();
+  </script>
+</body>
+</html>
